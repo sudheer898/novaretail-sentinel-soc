@@ -1,0 +1,10 @@
+// R08 Scheduled task created (T1053.005)
+// Needs the "Other Object Access Events" audit subcategory (set by scripts/setup-windows-vm.ps1).
+SecurityEvent
+| where EventID == 4698
+| extend Data = parse_xml(EventData).EventData.Data
+| mv-apply d = Data on (
+    where tostring(d["@Name"]) == "TaskName"
+    | project TaskName = tostring(d["#text"])
+  )
+| project TimeGenerated, Computer, SubjectAccount, TaskName

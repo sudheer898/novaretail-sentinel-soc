@@ -1,0 +1,8 @@
+ml/*.joblib
+ml/*.csv
+ml/anomalies.json
+ml/metrics.json
+ml/__pycache__/
+**/__pycache__/
+*.pyc
+.DS_Store

@@ -1,0 +1,5 @@
+// R06 Account added to the local Administrators group (T1098)
+// S-1-5-32-544 is the well-known SID of BUILTIN\Administrators.
+SecurityEvent
+| where EventID == 4732 and TargetSid == "S-1-5-32-544"
+| project TimeGenerated, Computer, AddedBy = SubjectAccount, MemberName, MemberSid

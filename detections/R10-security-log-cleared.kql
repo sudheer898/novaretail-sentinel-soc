@@ -1,0 +1,4 @@
+// R10 Security event log cleared (T1070.001)
+SecurityEvent
+| where EventID == 1102
+| project TimeGenerated, Computer, Account

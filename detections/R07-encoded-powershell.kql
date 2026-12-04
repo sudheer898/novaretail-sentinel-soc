@@ -1,0 +1,10 @@
+// R07 Encoded or hidden PowerShell (T1059.001)
+// Needs "Include command line in process creation events" (set by scripts/setup-windows-vm.ps1).
+// Matches -e / -enc / -EncodedCommand (any abbreviation), FromBase64String, and -w hidden / -WindowStyle Hidden.
+SecurityEvent
+| where EventID == 4688
+| where NewProcessName endswith "\\powershell.exe" or NewProcessName endswith "\\pwsh.exe"
+| where CommandLine matches regex @"(?i)\s-e(c|n|nc|nco|ncod|ncodedcommand)?\s"
+    or CommandLine contains "FromBase64String"
+    or CommandLine matches regex @"(?i)\s-w(indowstyle)?\s+h(idden)?\b"
+| project TimeGenerated, Computer, Account, CommandLine, ParentProcessName

@@ -1,0 +1,13 @@
+// R02 Brute force followed by a successful logon (T1110 + T1078)
+// Same IP and account: 10+ failures, then a network/RDP logon success.
+let failures = SecurityEvent
+    | where EventID == 4625
+    | where isnotempty(IpAddress) and IpAddress != "-"
+    | summarize Failures = count(), LastFailure = max(TimeGenerated) by IpAddress, TargetAccount
+    | where Failures >= 10;
+SecurityEvent
+| where EventID == 4624 and LogonType in (3, 10)
+| join kind=inner failures on IpAddress, TargetAccount
+| where TimeGenerated > LastFailure
+| summarize SuccessTime = min(TimeGenerated) by Computer, TargetAccount, IpAddress, Failures
+| project TimeGenerated = SuccessTime, Computer, TargetAccount, IpAddress, Failures

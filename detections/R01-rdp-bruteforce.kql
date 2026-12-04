@@ -1,0 +1,10 @@
+// R01 RDP / SMB brute force (T1110.001)
+// 10+ failed logons from one IP against one host inside 10 minutes.
+SecurityEvent
+| where EventID == 4625
+| where isnotempty(IpAddress) and IpAddress != "-"
+| summarize FailedAttempts = count(), Accounts = make_set(TargetAccount, 10),
+    FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+    by IpAddress, Computer, bin(TimeGenerated, 10m)
+| where FailedAttempts >= 10
+| project TimeGenerated, IpAddress, Computer, FailedAttempts, Accounts, FirstSeen, LastSeen

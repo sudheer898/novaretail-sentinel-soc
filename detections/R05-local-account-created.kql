@@ -1,0 +1,4 @@
+// R05 New local account created (T1136.001)
+SecurityEvent
+| where EventID == 4720
+| project TimeGenerated, Computer, CreatedBy = SubjectAccount, NewAccount = TargetAccount

@@ -1,0 +1,213 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "PlaybookName": {
+      "type": "string",
+      "defaultValue": "pb-contain-user",
+      "metadata": { "description": "Asks an analyst to approve, then disables the account in Microsoft Entra ID and revokes its sessions. Human-in-the-loop so a false positive cannot lock out a real user." }
+    },
+    "ApproverEmail": {
+      "type": "string",
+      "metadata": { "description": "Mailbox that receives the approval request." }
+    }
+  },
+  "variables": {
+    "AzureSentinelConnectionName": "[concat('azuresentinel-', parameters('PlaybookName'))]",
+    "Office365ConnectionName": "[concat('office365-', parameters('PlaybookName'))]",
+    "AzureADConnectionName": "[concat('azuread-', parameters('PlaybookName'))]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Web/connections",
+      "apiVersion": "2016-06-01",
+      "name": "[variables('AzureSentinelConnectionName')]",
+      "location": "[resourceGroup().location]",
+      "kind": "V1",
+      "properties": {
+        "displayName": "[variables('AzureSentinelConnectionName')]",
+        "customParameterValues": {},
+        "parameterValueType": "Alternative",
+        "api": { "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/azuresentinel')]" }
+      }
+    },
+    {
+      "type": "Microsoft.Web/connections",
+      "apiVersion": "2016-06-01",
+      "name": "[variables('Office365ConnectionName')]",
+      "location": "[resourceGroup().location]",
+      "kind": "V1",
+      "properties": {
+        "displayName": "[variables('Office365ConnectionName')]",
+        "customParameterValues": {},
+        "api": { "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/office365')]" }
+      }
+    },
+    {
+      "type": "Microsoft.Web/connections",
+      "apiVersion": "2016-06-01",
+      "name": "[variables('AzureADConnectionName')]",
+      "location": "[resourceGroup().location]",
+      "kind": "V1",
+      "properties": {
+        "displayName": "[variables('AzureADConnectionName')]",
+        "customParameterValues": {},
+        "api": { "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/azuread')]" }
+      }
+    },
+    {
+      "type": "Microsoft.Logic/workflows",
+      "apiVersion": "2019-05-01",
+      "name": "[parameters('PlaybookName')]",
+      "location": "[resourceGroup().location]",
+      "identity": { "type": "SystemAssigned" },
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/connections', variables('AzureSentinelConnectionName'))]",
+        "[resourceId('Microsoft.Web/connections', variables('Office365ConnectionName'))]",
+        "[resourceId('Microsoft.Web/connections', variables('AzureADConnectionName'))]"
+      ],
+      "properties": {
+        "state": "Enabled",
+        "definition": {
+          "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+          "contentVersion": "1.0.0.0",
+          "parameters": {
+            "ApproverEmail": { "type": "string" },
+            "$connections": { "type": "Object" }
+          },
+          "triggers": {
+            "Microsoft_Sentinel_incident": {
+              "type": "ApiConnectionWebhook",
+              "inputs": {
+                "host": { "connection": { "name": "@parameters('$connections')['azuresentinel']['connectionId']" } },
+                "body": { "callback_url": "@{listCallbackUrl()}" },
+                "path": "/incident-creation"
+              }
+            }
+          },
+          "actions": {
+            "Entities_-_Get_Accounts": {
+              "type": "ApiConnection",
+              "inputs": {
+                "host": { "connection": { "name": "@parameters('$connections')['azuresentinel']['connectionId']" } },
+                "method": "post",
+                "path": "/entities/account",
+                "body": "@triggerBody()?['object']?['properties']?['relatedEntities']"
+              }
+            },
+            "For_each_account": {
+              "type": "Foreach",
+              "runAfter": { "Entities_-_Get_Accounts": [ "Succeeded" ] },
+              "foreach": "@body('Entities_-_Get_Accounts')?['Accounts']",
+              "actions": {
+                "Ask_analyst_to_approve": {
+                  "type": "ApiConnectionWebhook",
+                  "inputs": {
+                    "host": { "connection": { "name": "@parameters('$connections')['office365']['connectionId']" } },
+                    "path": "/approvalmail/$subscriptions",
+                    "body": {
+                      "NotificationUrl": "@{listCallbackUrl()}",
+                      "Message": {
+                        "To": "@parameters('ApproverEmail')",
+                        "Subject": "Disable user @{items('For_each_account')?['Name']}?",
+                        "Options": "Disable user, Ignore",
+                        "Body": "Sentinel incident @{triggerBody()?['object']?['properties']?['title']} involves @{items('For_each_account')?['Name']}. Disable this account and revoke its sessions?"
+                      }
+                    }
+                  }
+                },
+                "If_approved": {
+                  "type": "If",
+                  "runAfter": { "Ask_analyst_to_approve": [ "Succeeded" ] },
+                  "expression": {
+                    "equals": [ "@body('Ask_analyst_to_approve')?['SelectedOption']", "Disable user" ]
+                  },
+                  "actions": {
+                    "Disable_user": {
+                      "type": "ApiConnection",
+                      "inputs": {
+                        "host": { "connection": { "name": "@parameters('$connections')['azuread']['connectionId']" } },
+                        "method": "patch",
+                        "path": "[concat('/v1.0/users/@{encodeURIComponent(items(''For_each_account'')?[''AadUserId''])}')]",
+                        "body": { "accountEnabled": false }
+                      }
+                    },
+                    "Revoke_sessions": {
+                      "type": "ApiConnection",
+                      "runAfter": { "Disable_user": [ "Succeeded" ] },
+                      "inputs": {
+                        "host": { "connection": { "name": "@parameters('$connections')['azuread']['connectionId']" } },
+                        "method": "post",
+                        "path": "[concat('/v1.0/users/@{encodeURIComponent(items(''For_each_account'')?[''AadUserId''])}/revokeSignInSessions')]"
+                      }
+                    },
+                    "Comment_disabled": {
+                      "type": "ApiConnection",
+                      "runAfter": { "Revoke_sessions": [ "Succeeded" ] },
+                      "inputs": {
+                        "host": { "connection": { "name": "@parameters('$connections')['azuresentinel']['connectionId']" } },
+                        "method": "post",
+                        "path": "/Incidents/Comment",
+                        "body": {
+                          "incidentArmId": "@triggerBody()?['object']?['id']",
+                          "message": "Analyst approved containment. Disabled @{items('For_each_account')?['Name']} in Entra ID and revoked its sign-in sessions."
+                        }
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {
+                      "Comment_ignored": {
+                        "type": "ApiConnection",
+                        "inputs": {
+                          "host": { "connection": { "name": "@parameters('$connections')['azuresentinel']['connectionId']" } },
+                          "method": "post",
+                          "path": "/Incidents/Comment",
+                          "body": {
+                            "incidentArmId": "@triggerBody()?['object']?['id']",
+                            "message": "Analyst chose not to disable @{items('For_each_account')?['Name']}. No change made."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "outputs": {}
+        },
+        "parameters": {
+          "ApproverEmail": { "value": "[parameters('ApproverEmail')]" },
+          "$connections": {
+            "value": {
+              "azuresentinel": {
+                "connectionId": "[resourceId('Microsoft.Web/connections', variables('AzureSentinelConnectionName'))]",
+                "connectionName": "[variables('AzureSentinelConnectionName')]",
+                "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/azuresentinel')]",
+                "connectionProperties": { "authentication": { "type": "ManagedServiceIdentity" } }
+              },
+              "office365": {
+                "connectionId": "[resourceId('Microsoft.Web/connections', variables('Office365ConnectionName'))]",
+                "connectionName": "[variables('Office365ConnectionName')]",
+                "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/office365')]"
+              },
+              "azuread": {
+                "connectionId": "[resourceId('Microsoft.Web/connections', variables('AzureADConnectionName'))]",
+                "connectionName": "[variables('AzureADConnectionName')]",
+                "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', resourceGroup().location, '/managedApis/azuread')]"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "playbookName": { "type": "string", "value": "[parameters('PlaybookName')]" },
+    "managedIdentityPrincipalId": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Logic/workflows', parameters('PlaybookName')), '2019-05-01', 'Full').identity.principalId]"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+// R11 ML: anomalous sign-in flagged by the Isolation Forest model (T1078)
+// Rows are written by ml/score_and_ingest.py through the Logs Ingestion API.
+SigninAnomaly_CL
+| where IsAnomaly == true
+| project TimeGenerated, SigninTime, UserPrincipalName, IPAddress, Country, AppDisplayName,
+    AnomalyScore, Reasons, ModelVersion

@@ -1,0 +1,6 @@
+// R09 Microsoft Defender protection disabled or tampered (T1562.001)
+// 5001 real-time protection disabled, 5010 spyware scanning disabled, 5012 virus scanning disabled.
+Event
+| where Source == "Microsoft-Windows-Windows Defender"
+| where EventID in (5001, 5010, 5012)
+| project TimeGenerated, Computer, EventID, RenderedDescription
