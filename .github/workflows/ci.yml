@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ml:
+    name: ML pipeline (train + score)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - run: python -m py_compile *.py ../scripts/*.py
+      - name: Train and evaluate on synthetic data
+        run: python train.py --model model.joblib
+      - name: Score (dry run, no Azure)
+        run: python score_and_ingest.py --source synthetic --model model.joblib
+      - name: Recall must stay at 1.0
+        run: python -c "import json,sys; m=json.load(open('metrics.json')); print(m); sys.exit(0 if m['recall']>=1.0 else 1)"
+
+  iac:
+    name: Validate Bicep and ARM templates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Bicep
+        run: |
+          az bicep install
+          for f in infra/main.bicep detections/soc.bicep playbooks/automation-rules.bicep; do
+            echo "::group::$f"; az bicep build --file "$f" --stdout > /dev/null; echo "::endgroup::"
+          done
+      - name: ARM templates are valid JSON
+        run: for f in playbooks/*.json; do python -m json.tool "$f" > /dev/null && echo "$f ok"; done
