@@ -1,0 +1,1 @@
+run_id,date_utc,start_time_utc,end_time_utc,technique,rule_expected,target,source,tool_or_command,incident_id,detected,notes
